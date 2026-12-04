@@ -1,9 +1,3 @@
-"""The two-head network (shared backbone + classification head + regression head),
-with its training procedures and its evaluation metrics, all as methods of one class.
-
-This file only DEFINES things (no code runs when it is imported).
-Use it from another file with:   from make_model import TwoHeadNet
-"""
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -38,13 +32,7 @@ def make_mlp(in_features, hidden, out_features, dropout=None, final_activation=N
 
 
 class TwoHeadNet(nn.Module): # This class inherits from nn.Module, which is the base class for all neural network modules in PyTorch.
-    """Shared backbone + classification head (superconductor or not) + regression head (Tc).
-    The default arguments reproduce a simple two-head network with one layer for each part, each layer with 16 neurons.
-
-    Labels y have 3 columns: [is NOT superconductor, is superconductor, Tc].
-    """
-
-    # ------------------------------------------------------------------ structure
+    
     def __init__(self,
              in_features=120,
              backbone=(16,), backbone_dropout=(0,),
@@ -149,7 +137,7 @@ class TwoHeadNet(nn.Module): # This class inherits from nn.Module, which is the 
         if reg_on == "sc":
             m = y[:, 1] > 0.5
             if not m.any():
-                return pred_tc.sum() * 0.0                  # batch without superconductors
+                return pred_tc.sum() * 0.0                  
             pred_tc, tc = pred_tc[m], y[m, 2]
         else:
             tc = y[:, 2]
@@ -157,10 +145,9 @@ class TwoHeadNet(nn.Module): # This class inherits from nn.Module, which is the 
 
     def _run(self, stage, params, epochs, step_fn, train_dl, val_ds, lr, lr_drop_epoch,
              lr_after_drop, device, dtype, eval_every, hist, reduction):
-        """Generic training loop: Adam, learning rate drop, logging. `step_fn(x, y)` returns the loss."""
         opt = torch.optim.Adam(params, lr=lr)
         for epoch in range(1, epochs + 1):
-            if epoch == lr_drop_epoch + 1:                  # learning rate drops after `lr_drop_epoch` epochs
+            if epoch == lr_drop_epoch + 1:      
                 for g in opt.param_groups:
                     g["lr"] = lr_after_drop
             self.train()
@@ -198,16 +185,7 @@ class TwoHeadNet(nn.Module): # This class inherits from nn.Module, which is the 
     def train_two_stage(self, train_ds, val_ds, epochs_reg=5000, epochs_cls=5000, batch_size=64,
                       lr=1e-4, lr_drop_epoch=3000, lr_after_drop=1e-5, reduction="sum",
                       reg_on="all", dtype=torch.float64, device=None, eval_every=10):
-        """Training of Kaplan et al. (defaults = values used in the paper's code).
-
-        Stage 1: backbone + regression head, MSE on Tc.
-        Stage 2: backbone and regression head frozen, classification head trained with the MSE
-                 between the softmax output and the one-hot labels.
-        In each stage the learning rate drops from `lr` to `lr_after_drop` at epoch `lr_drop_epoch`.
-        reg_on: "all" -> stage 1 uses all the samples (non-superconductors have Tc = 0, as in the paper);
-                "sc"  -> stage 1 uses only the superconductors.
-        Returns a dict with the history.
-        """
+       
         device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.to(device=device, dtype=dtype)
         train_dl = DataLoader(train_ds, batch_size=batch_size, shuffle=True, drop_last=True)
@@ -217,7 +195,6 @@ class TwoHeadNet(nn.Module): # This class inherits from nn.Module, which is the 
                       lr_after_drop=lr_after_drop, device=device, dtype=dtype,
                       eval_every=eval_every, hist=hist, reduction=reduction)
 
-        # ---------- Stage 1: Tc regression ----------
         def reg_step(x, y):
             pred = self.reg_head(self.backbone(x))[:, 0]
             return self._reg_loss(pred, y, reg_on, reduction)
@@ -225,7 +202,6 @@ class TwoHeadNet(nn.Module): # This class inherits from nn.Module, which is the 
         self._run("stage 1", list(self.backbone.parameters()) + list(self.reg_head.parameters()),
                   epochs_reg, reg_step, **common)
 
-        # ---------- Stage 2: classification ----------
         frozen = list(self.backbone.parameters()) + list(self.reg_head.parameters())
         for p in frozen:
             p.requires_grad = False
@@ -243,14 +219,9 @@ class TwoHeadNet(nn.Module): # This class inherits from nn.Module, which is the 
 
     def train_joint(self, train_ds, val_ds, epochs=5000, batch_size=64,
                   lr=1e-4, lr_drop_epoch=3000, lr_after_drop=1e-5,
-                  cls_weight=1.0, tc_scale=1.0, reduction="mean", reg_on="sc",
+                  lam=1.0, reduction="mean", reg_on="sc",
                   dtype=torch.float64, device=None, eval_every=10):
-        """Trains the whole network at once, with  loss = MSE(Tc) + cls_weight * cross-entropy.
-
-        tc_scale: Tc is divided by this number inside the MSE, so that the two terms have similar size
-                  (e.g. 100 for Tc in kelvin). cls_weight: relative weight of the classification term.
-        reg_on:   "sc" -> MSE only on the superconductors (default); "all" -> on all the samples.
-        """
+        
         device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.to(device=device, dtype=dtype)
         train_dl = DataLoader(train_ds, batch_size=batch_size, shuffle=True, drop_last=True)
@@ -259,11 +230,11 @@ class TwoHeadNet(nn.Module): # This class inherits from nn.Module, which is the 
 
         def joint_step(x, y):
             z = self.backbone(x)
-            reg = self._reg_loss(self.reg_head(z)[:, 0], y, reg_on, reduction, tc_scale)
+            reg = self._reg_loss(self.reg_head(z)[:, 0], y, reg_on, reduction)
             probs = self.cls_head(z)                                   # softmax output
             target = y[:, :2].argmax(1)
             ce = F.nll_loss(torch.log(probs.clamp_min(1e-12)), target, reduction=reduction)
-            return reg + cls_weight * ce
+            return reg + lam * ce
 
         self._run("joint", list(self.parameters()), epochs, joint_step, train_dl, val_ds, lr,
                   lr_drop_epoch, lr_after_drop, device, dtype, eval_every, hist, reduction)
