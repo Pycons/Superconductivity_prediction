@@ -63,9 +63,27 @@ for name, tc in tc_sets.items():
     fig.savefig(PLOTS_DIR / f"hist_tc_{name}.jpg", dpi=150)
     plt.close(fig)
 
+# This second histogram is made to reproduce the one showed in the paper by Kaplan et al.
+
+tc = np.concatenate([tc_train, tc_val])
+BIN_WIDTH = 3                                               # K, estimated from the paper figure
+bins = np.arange(0, tc.max() + BIN_WIDTH, BIN_WIDTH)
+weights = np.ones(len(tc)) / len(tc)                        # each sample counts 1/N -> fraction per bin
+
+fig, ax = plt.subplots(figsize=(6, 4))
+ax.hist(tc, bins=bins, weights=weights, color=COLORS["total"], edgecolor="white")
+ax.axvline(tc.mean(), color="gray", ls="--", lw=1.2, label=f"mean = {tc.mean():.1f} K")
+ax.set_title(f"Critical temperature distribution - total (N = {len(tc)})")
+ax.set_xlabel("Critical temperature (K)")
+ax.set_ylabel("Fraction of samples")
+ax.legend()
+fig.tight_layout()
+fig.savefig(PLOTS_DIR / "hist_tc_total_paper.jpg", dpi=150)
+plt.close(fig)
+
+# Element content of the three sets (used by the plots below)
 datasets = {"total": np.vstack([X_train, X_val]), "training": X_train, "validation": X_val}
 fractions = {name: (X > 0).mean(axis=0) for name, X in datasets.items()}   # index = atomic number
-
 
 # ----------------------------------------------------------------------------
 # Position (row, column) of each element in the periodic table
